@@ -1,0 +1,67 @@
+# Локальный/стендовый стек: PostgreSQL 16 + pgvector, pgBouncer, приложение.
+# Для песочницы-разработки pgserver не нужен; compose описывает прод-топологию.
+version: "3.9"
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: cardio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: cardio
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cardio -d cardio"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_USER: cardio
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_HOST: db
+      DB_NAME: cardio
+      POOL_MODE: transaction
+      DEFAULT_POOL_SIZE: "64"
+      MAX_CLIENT_CONN: "400"
+      QUERY_WAIT_TIMEOUT: "1.5"
+    ports:
+      - "6432:5432"
+
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    depends_on:
+      - pgbouncer
+    environment:
+      CARDIO_ENV: prod
+      STORAGE_BACKEND: postgres
+      VECTOR_BACKEND: pgvector
+      DATABASE_URL: postgresql://cardio:${POSTGRES_PASSWORD}@pgbouncer:5432/cardio
+      VECTOR_DIMS: "3072"
+      EMBEDDING_MODEL_ID: text-embedding-3-large
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?set in .env}
+      AUTH_MODE: oidc
+      RATE_LIMIT_PER_USER_RPS: "2"
+      RATE_LIMIT_PER_IP_RPS: "40"
+      LLM_GATE_SIZE: "200"
+      RAG_GATE_SIZE: "120"
+      MAX_INFLIGHT_REQUESTS: "700"
+      DOCUMENT_RETENTION_DAYS: "30"
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  db_data:
